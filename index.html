@@ -161,60 +161,93 @@ function water(t){
 
 </script><script>
 'use strict';
-let ac,master,noiseBuf,echo,enabled=false,touched=false,seaBus;
+let ac,master,enabled=false,touched=false,seaBus,voices=[],rises=[],tick,prevBlast=-1,prevRise=-1;
 function gainTo(dest,v){let n=ac.createGain();n.gain.value=v;n.connect(dest);return n}
 function position(x,dest){
  if(!ac.createStereoPanner)return dest;
- let p=ac.createStereoPanner();p.pan.value=clamp(x*1.55-.775,-1,1);p.connect(dest);return p
+ let p=ac.createStereoPanner();p.pan.value=clamp(x*1.45-.725,-1,1);p.connect(dest);return p
 }
-function band(freq,q=.6,kind='bandpass'){
- let f=ac.createBiquadFilter();f.type=kind;f.frequency.value=freq;f.Q.value=q;return f
+// Shape pressure, turbulent air and dispersed embers into reusable sounds.
+function texture(kind,seed){
+ const rnd=rng(seed),sr=24000,dur=kind===0?3.1:kind===1?1.14:.22;
+ const buf=ac.createBuffer(1,Math.round(sr*dur),sr),data=buf.getChannelData(0);
+ function wash(at,hz,level,attack,decay,lo){
+  let k=1-exp(-TAU*hz/sr),hp=1-exp(-TAU*lo/sr),u=0,v=0,w=0;
+  let a=1,e=1,da=exp(-1/(sr*attack)),de=exp(-1/(sr*decay)),base=floor(at*sr);
+  let m=level*sqrt(6/k);
+  for(let j=base;j<min(data.length,base+sr*decay*7);j++){
+   u+=k*(rnd()*2-1-u);v+=k*(u-v);w+=hp*(v-w);
+   data[j]+=(v-w)*m*(1-a)*e;
+   a*=da;e*=de
+  }
+ }
+ if(kind===0){
+  let f=.68+rnd()*.58;
+  wash(.001,2900*f,.073,.003,.042,300);
+  wash(.008,510*f,.116,.006,.093,95);
+  wash(.016,154*f,.26,.013,.24,34);
+  wash(.056,112*f,.128,.06,.51,33);
+  for(let i=0;i<12;i++){
+   let t=.058+rnd()**1.37*.71;
+   wash(t,(170+rnd()*570)*f,.105*exp(-3*t),.012+rnd()*.02,.11+.11*rnd(),55)
+  }
+  for(let i=0;i<82;i++){
+   let t=.16+1.55*rnd()**1.22;
+   wash(t,2300+4200*rnd(),(.009+.046*rnd()**3)*(1-t*.42),.0006,.003+.014*rnd(),1150)
+  }
+ }else if(kind===1){
+  wash(0,620,.062,.046,.12,150);
+  wash(.04,2100,.038,.14,.34,690);
+  wash(.21,4200,.015,.25,.31,1700)
+ }else wash(0,1200,.049,.006,.038,190);
+ let peak=.01;
+ for(let i=0;i<data.length;i++){data[i]*=min(1,(data.length-i)/1800);peak=max(peak,abs(data[i]))}
+ let scale=kind===0?.76/peak:1;
+ for(let i=0;i<data.length;i++)data[i]*=scale;
+ return buf
 }
 function setupAudio(){
  ac=new (window.AudioContext||window.webkitAudioContext)();
- let comp=ac.createDynamicsCompressor();comp.threshold.value=-17;comp.knee.value=14;comp.ratio.value=6;comp.connect(ac.destination);
+ let comp=ac.createDynamicsCompressor();comp.threshold.value=-15;comp.knee.value=12;comp.ratio.value=4;comp.attack.value=.004;comp.release.value=.29;comp.connect(ac.destination);
  master=gainTo(comp,0);seaBus=gainTo(master,.85);
- noiseBuf=ac.createBuffer(1,ac.sampleRate*5,ac.sampleRate);
- let buf=noiseBuf.getChannelData(0);for(let i=0;i<buf.length;i++)buf[i]=2*r()-1;
- echo=ac.createConvolver();let imp=ac.createBuffer(2,floor(ac.sampleRate*2.7),ac.sampleRate);
- for(let n=0;n<2;n++){let v=imp.getChannelData(n);for(let i=0;i<v.length;i++){let k=i/v.length;v[i]=(r()*2-1)*pow(1-k,4)*clamp(k*36)}}
- echo.buffer=imp;echo.connect(gainTo(master,.24));
- for(let i=0;i<6;i++){
- let a=ac.createBufferSource();a.buffer=noiseBuf;a.loop=true;a.playbackRate.value=.7+.155*i;
- let f=band([90,240,570,1000,2600,4900][i],.64),g=gainTo(position(i%2?.83:.17,seaBus),.1);
- let depth=[.24,.14,.081,.045,.019,.007][i];g.gain.value=depth;
- let l=ac.createOscillator();l.frequency.value=.084+i*.014;l.connect(gainTo(g.gain,depth*.86));l.start();a.connect(f);f.connect(g);a.start(0,r()*4)}
+ for(let i=0;i<4;i++){
+  let a=ac.createBufferSource(),sr=16000;
+  a.buffer=ac.createBuffer(1,sr*(7+i),sr);a.loop=true;
+  let data=a.buffer.getChannelData(0),u=0,v=0,k=[.048,.13,.33,.65][i];
+  for(let j=0;j<data.length;j++){u+=k*(r()*2-1-u);v+=.027*(u-v);data[j]=(u-v)*min(1,j/600,(data.length-j)/600)}
+  let depth=[.103,.054,.022,.008][i],g=gainTo(position(i%2?.79:.21,seaBus),depth);
+  let l=ac.createOscillator();l.frequency.value=.093+i*.017;l.connect(gainTo(g.gain,depth*.75));l.start();a.connect(g);a.start(0,r()*5)
+ }
+ for(let i=0;i<6;i++)voices.push(texture(0,917132+i*14223));
+ for(let i=0;i<3;i++)rises.push(texture(1,81290+i*5783));
+ tick=texture(2,851)
 }
+function playAir(buf,x,time,level,speed){
+ const a=ac.createBufferSource();a.buffer=buf;a.playbackRate.value=speed;
+ a.connect(gainTo(position(x,master),level));a.start(time);
+}
+function whistle(x){
+ if(!enabled||ac.currentTime-prevRise<.155)return;
+ prevRise=ac.currentTime;playAir(rises[floor(r()*rises.length)],x,prevRise,.65,.94+r()*.18)
+}
+function boom(x,s,mini,type){
+ if(!enabled)return;
+ let now=ac.currentTime,dt=now-prevBlast;if(dt<.067)return;
+ prevBlast=now;
+ let v=(mini?.16:clamp(s*3.15,.21,.66))*(dt<.32?.63:1);
+ let when=now+.27+abs(x-.5)*.32+r()*.13;
+ let k=floor(r()*voices.length);
+ playAir(voices[k],x,when,v,.94+r()*.18-s*.46);
+ playAir(voices[(k+2)%voices.length],.9-.8*x,when+.16+.17*r(),v*.16,.74+r()*.06)
+}
+function bell(){if(enabled)playAir(tick,.5,ac.currentTime,.75,.96)}
 function soundIcon(){
  let b=$('sound');b.title=enabled?'静音':'开启声音';b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',enabled);
  b.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z"/><path d="'+(enabled?'M15.5 8Q19 12 15.5 16M18.5 5Q25 12 18.5 19':'M16 10L21 15M21 10L16 15')+'"/></svg>'
 }
 function sound(on=true){
  touched=true;
- try{if(!ac)setupAudio();if(on)ac.resume();enabled=on;master.gain.setTargetAtTime(on?.66:0,ac.currentTime,.085);soundIcon()}catch{enabled=false;note('当前浏览器无法开启声音')}
-}
-function channel(x){let out=position(x,master);if(out!==master)out.connect(echo);return out}
-function fx(dest,t,f,z,length,level,tone=false,attack=.007){
- let a=tone?ac.createOscillator():ac.createBufferSource(),g=gainTo(dest,0),node;
- if(tone){node=a;a.connect(g)}else{a.buffer=noiseBuf;node=band(f,.68,'lowpass');a.connect(node);node.connect(g)}
- node.frequency.setValueAtTime(f,t);node.frequency.exponentialRampToValueAtTime(z,t+length*.79);
- let v=g.gain;v.setValueAtTime(0,t);v.linearRampToValueAtTime(level,t+attack);v.exponentialRampToValueAtTime(.0001,t+length);
- if(tone)a.start(t);else a.start(t,r()*1.9);a.stop(t+length+.02)
-}
-function whistle(x){
- if(!enabled)return;let t=ac.currentTime,dest=channel(x);
- fx(dest,t,650,80,.55,.56);fx(dest,t+.07,6500,900,1.1,.084,false,.17);fx(dest,t+.12,950+r()*420,2350,.99,.014,true,.21)
-}
-function boom(x,s,mini,type){
- if(!enabled)return;let t=ac.currentTime+.14+abs(x-.5)*.45+r()*.17,dest=channel(x),v=mini?.22:clamp(s*5,.41,1.15);
- fx(dest,t,7800,340,.42,v*.58,false,.002);fx(dest,t+.008,850,75,2.38,v*1.7);fx(dest,t+.018,94,31,1.21,v*.34,true,.013);
- fx(dest,t+.26,450,85,2.36,v*.48,false,.053);
- let n=mini?6:type===0||type===5?42:17;
- for(let i=0;i<n;i++)fx(dest,t+.12+r()**.74*(n*.046),3900+7600*r(),1300,.045+r()*.13,v*(.036+r()*.123),false,.001)
-}
-function bell(){
- if(!enabled)return;let t=ac.currentTime,dest=channel(.5);
- for(let f of [432,876,1325,2330])fx(dest,t,f,f*.998,1.52,.06*432/f,true,.004)
+ try{if(!ac)setupAudio();if(on&&ac.resume)ac.resume();enabled=on;master.gain.setTargetAtTime(on?.56:0,ac.currentTime,.085);soundIcon()}catch{enabled=false;note('当前浏览器无法开启声音')}
 }
 soundIcon();$('sound').onclick=()=>sound(!enabled);
 
@@ -328,7 +361,7 @@ function schedule(from,to){
 let toast,paused=false,hidden=false,baseStamp=performance.now(),prev=baseStamp,first=true,until=0,digit=0,short=false;
 function note(s){$('note').textContent=s;$('note').style.opacity=1;clearTimeout(toast);toast=setTimeout(()=>$('note').style.opacity=0,2200)}
 function bare(v){hidden=v;document.body.classList.toggle('bare',v);if(v)note('轻触下方或按 H 恢复界面')}
-function audioStart(){if(!touched)sound();else if(enabled)ac.resume()}
+function audioStart(){if(!touched)sound();else if(enabled&&ac.resume)ac.resume()}
 function refresh(){
  for(let k of ['show','free','nye']){$(k).classList.toggle('on',k===mode);$(k).setAttribute('aria-pressed',mode===k)}
  $('picker').hidden=mode!=='free';$('replay').hidden=mode!=='nye'||finale||short;
