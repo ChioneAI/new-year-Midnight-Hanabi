@@ -161,15 +161,15 @@ function water(t){
 
 </script><script>
 'use strict';
-let ac,master,enabled=false,touched=false,seaBus,voices=[],rises=[],tick,prevBlast=-1,prevRise=-1;
+let ac,master,enabled=false,touched=false,seaBus,voices=[],rises=[],prevBlast=-1,prevRise=-1;
 function gainTo(dest,v){let n=ac.createGain();n.gain.value=v;n.connect(dest);return n}
 function position(x,dest){
  if(!ac.createStereoPanner)return dest;
  let p=ac.createStereoPanner();p.pan.value=clamp(x*1.45-.725,-1,1);p.connect(dest);return p
 }
-// Shape pressure, turbulent air and dispersed embers into reusable sounds.
+// Slow air envelopes and independent, staggered grains. No impact or echo.
 function texture(kind,seed){
- const rnd=rng(seed),sr=24000,dur=kind===0?3.1:kind===1?1.14:.22;
+ const rnd=rng(seed),sr=24000,dur=kind===0?2.65:1.18;
  const buf=ac.createBuffer(1,Math.round(sr*dur),sr),data=buf.getChannelData(0);
  function wash(at,hz,level,attack,decay,lo){
   let k=1-exp(-TAU*hz/sr),hp=1-exp(-TAU*lo/sr),u=0,v=0,w=0;
@@ -182,28 +182,26 @@ function texture(kind,seed){
   }
  }
  if(kind===0){
-  let f=.68+rnd()*.58;
-  wash(.001,2900*f,.073,.003,.042,300);
-  wash(.008,510*f,.116,.006,.093,95);
-  wash(.016,154*f,.26,.013,.24,34);
-  wash(.056,112*f,.128,.06,.51,33);
-  for(let i=0;i<12;i++){
-   let t=.058+rnd()**1.37*.71;
-   wash(t,(170+rnd()*570)*f,.105*exp(-3*t),.012+rnd()*.02,.11+.11*rnd(),55)
+  let f=.87+.22*rnd();
+  wash(0,980*f,.080,.042,.19,320);
+  wash(.018,2800*f,.032,.062,.19,1100);
+  wash(.024,630*f,.045,.11,.29,240);
+  // Each cluster of stars opens at its own time, then drifts apart.
+  for(let i=0;i<7+(seed%3);i++){
+   let t=.024+rnd()**2*.46;
+   wash(t,1200+rnd()*2100,.012,.045,.26,710);
+   for(let j=0;j<14;j++){
+    let a=t+rnd()**1.6*1.45;
+    let level=(.015+.088*rnd()**3)*exp(-a*.96);
+    wash(a,1250+3150*rnd(),level,.00065+rnd()*.0017,.003+rnd()*.009,570+rnd()*950)
+   }
   }
-  for(let i=0;i<82;i++){
-   let t=.16+1.55*rnd()**1.22;
-   wash(t,2300+4200*rnd(),(.009+.046*rnd()**3)*(1-t*.42),.0006,.003+.014*rnd(),1150)
-  }
- }else if(kind===1){
-  wash(0,620,.062,.046,.12,150);
-  wash(.04,2100,.038,.14,.34,690);
-  wash(.21,4200,.015,.25,.31,1700)
- }else wash(0,1200,.049,.006,.038,190);
- let peak=.01;
- for(let i=0;i<data.length;i++){data[i]*=min(1,(data.length-i)/1800);peak=max(peak,abs(data[i]))}
- let scale=kind===0?.76/peak:1;
- for(let i=0;i<data.length;i++)data[i]*=scale;
+ }else{
+  wash(0,1040,.028,.114,.32,390);
+  wash(.07,2300,.024,.2,.32,850);
+  wash(.25,3900,.011,.24,.29,1600)
+ }
+ for(let i=0;i<data.length;i++)data[i]*=min(1,(data.length-i)/2700);
  return buf
 }
 function setupAudio(){
@@ -215,32 +213,30 @@ function setupAudio(){
   a.buffer=ac.createBuffer(1,sr*(7+i),sr);a.loop=true;
   let data=a.buffer.getChannelData(0),u=0,v=0,k=[.048,.13,.33,.65][i];
   for(let j=0;j<data.length;j++){u+=k*(r()*2-1-u);v+=.027*(u-v);data[j]=(u-v)*min(1,j/600,(data.length-j)/600)}
-  let depth=[.103,.054,.022,.008][i],g=gainTo(position(i%2?.79:.21,seaBus),depth);
+  let depth=[.067,.036,.012,.005][i],g=gainTo(position(i%2?.79:.21,seaBus),depth);
   let l=ac.createOscillator();l.frequency.value=.093+i*.017;l.connect(gainTo(g.gain,depth*.75));l.start();a.connect(g);a.start(0,r()*5)
  }
  for(let i=0;i<6;i++)voices.push(texture(0,917132+i*14223));
  for(let i=0;i<3;i++)rises.push(texture(1,81290+i*5783));
- tick=texture(2,851)
+
 }
 function playAir(buf,x,time,level,speed){
  const a=ac.createBufferSource();a.buffer=buf;a.playbackRate.value=speed;
  a.connect(gainTo(position(x,master),level));a.start(time);
 }
 function whistle(x){
- if(!enabled||ac.currentTime-prevRise<.155)return;
+ if(!enabled||ac.currentTime-prevRise<.26)return;
  prevRise=ac.currentTime;playAir(rises[floor(r()*rises.length)],x,prevRise,.65,.94+r()*.18)
 }
 function boom(x,s,mini,type){
  if(!enabled)return;
- let now=ac.currentTime,dt=now-prevBlast;if(dt<.067)return;
+ let now=ac.currentTime,dt=now-prevBlast;if(dt<.14)return;
  prevBlast=now;
- let v=(mini?.16:clamp(s*3.15,.21,.66))*(dt<.32?.63:1);
- let when=now+.27+abs(x-.5)*.32+r()*.13;
+ let v=(mini?.23:clamp(s*3.8,.43,.93))*(dt<.35?.52:1);
+ let when=now+.065+abs(x-.5)*.11+r()*.048;
  let k=floor(r()*voices.length);
- playAir(voices[k],x,when,v,.94+r()*.18-s*.46);
- playAir(voices[(k+2)%voices.length],.9-.8*x,when+.16+.17*r(),v*.16,.74+r()*.06)
+ playAir(voices[k],x,when,v,(mini?1.16:1.06)+r()*.14-s*.55)
 }
-function bell(){if(enabled)playAir(tick,.5,ac.currentTime,.75,.96)}
 function soundIcon(){
  let b=$('sound');b.title=enabled?'静音':'开启声音';b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',enabled);
  b.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z"/><path d="'+(enabled?'M15.5 8Q19 12 15.5 16M18.5 5Q25 12 18.5 19':'M16 10L21 15M21 10L16 15')+'"/></svg>'
@@ -386,7 +382,7 @@ function timer(){
  }
  let n=Math.ceil(s);
  if(n===digit)return;digit=n;
- if(n<=10){bell();$('clock').textContent=n;$('replay').hidden=true;
+ if(n<=10){$('clock').textContent=n;$('replay').hidden=true;
  if(n===1){bloom(.5,.287,.235,0,now+s);last=-1.16}}
  else {let a=[floor(n/3600),floor(n/60)%60,n%60];$('clock').innerHTML='<small>距离新年还有</small>'+a.map(x=>String(x).padStart(2,'0')).join(':')}
 }
